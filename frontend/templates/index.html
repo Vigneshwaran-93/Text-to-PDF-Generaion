@@ -1,0 +1,1073 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dynamic Document Generator</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --color-bg: #f9f7f2;
+            --color-surface: #ffffff;
+            --color-surface-muted: #f4f0e6;
+            --color-text-primary: #2c251e;
+            --color-text-muted: #6b5f54;
+            --color-primary: #4e3d30;
+            --color-primary-hover: #3a2d23;
+            --color-accent: #8b3a2b;
+            --color-accent-hover: #6e2d21;
+            --color-border: #e0d9cc;
+            --font-display: 'Playfair Display', Georgia, serif;
+            --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+            --font-title: 'Cinzel', serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            transition: all 0.2s ease-in-out;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--color-bg);
+            color: var(--color-text-primary);
+            font-family: var(--font-sans);
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 40px auto;
+            padding: 0 24px;
+        }
+
+        /* Header Style */
+        header {
+            text-align: center;
+            margin-bottom: 40px;
+            border-bottom: 1px solid var(--color-border);
+            padding-bottom: 24px;
+        }
+
+        header h1 {
+            font-family: var(--font-title);
+            font-size: 32px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            color: var(--color-primary);
+            margin: 0 0 10px;
+        }
+
+        header p {
+            font-family: var(--font-display);
+            font-style: italic;
+            color: var(--color-text-muted);
+            font-size: 16px;
+            margin: 0;
+        }
+
+        /* Tabs Interface */
+        .tabs {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 30px;
+            gap: 15px;
+        }
+
+        .tab {
+            padding: 12px 24px;
+            border: 1px solid var(--color-border);
+            background-color: var(--color-surface-muted);
+            color: var(--color-text-muted);
+            font-family: var(--font-sans);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            border-radius: 30px;
+            outline: none;
+        }
+
+        .tab.active {
+            background-color: var(--color-primary);
+            color: #ffffff;
+            border-color: var(--color-primary);
+            box-shadow: 0 4px 10px rgba(78, 61, 48, 0.15);
+        }
+
+        .tab:hover:not(.active) {
+            background-color: #ebe4d5;
+            color: var(--color-text-primary);
+        }
+
+        /* Panels layout */
+        .panel {
+            display: none;
+        }
+
+        .panel.active {
+            display: block;
+        }
+
+        /* Cards container */
+        .card {
+            background-color: var(--color-surface);
+            border: 1px solid var(--color-border);
+            padding: 35px;
+            border-radius: 8px;
+            box-shadow: 0 6px 15px rgba(0, 0, 0, 0.03);
+            margin-bottom: 30px;
+        }
+
+        .card h2 {
+            font-family: var(--font-display);
+            font-size: 24px;
+            margin-top: 0;
+            margin-bottom: 25px;
+            color: var(--color-primary);
+            border-bottom: 2px solid var(--color-surface-muted);
+            padding-bottom: 12px;
+        }
+
+        /* Form structures */
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px 24px;
+        }
+
+        .full {
+            grid-column: 1 / -1;
+        }
+
+        .form-group {
+            display: flex;
+            flex-direction: column;
+        }
+
+        label {
+            font-weight: 600;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--color-primary);
+            margin-bottom: 8px;
+        }
+
+        .required {
+            color: var(--color-accent);
+        }
+
+        input[type="text"],
+        input[type="date"],
+        input[type="number"],
+        select,
+        textarea {
+            width: 100%;
+            padding: 12px 14px;
+            border: 1px solid var(--color-border);
+            background-color: #fbfbf9;
+            color: var(--color-text-primary);
+            font-family: var(--font-sans);
+            font-size: 15px;
+            border-radius: 6px;
+            outline: none;
+        }
+
+        input:focus,
+        select:focus,
+        textarea:focus {
+            border-color: var(--color-primary);
+            background-color: #ffffff;
+            box-shadow: 0 0 0 3px rgba(78, 61, 48, 0.1);
+        }
+
+        textarea {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        /* Buttons styles */
+        button.primary {
+            background-color: var(--color-primary);
+            color: #ffffff;
+            border: 1px solid var(--color-primary);
+            padding: 14px 28px;
+            font-size: 15px;
+            font-weight: 700;
+            border-radius: 6px;
+            cursor: pointer;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.05);
+        }
+
+        button.primary:hover {
+            background-color: var(--color-primary-hover);
+            border-color: var(--color-primary-hover);
+        }
+
+        button.primary:disabled {
+            background-color: #a39589;
+            border-color: #a39589;
+            cursor: not-allowed;
+        }
+
+        button.secondary {
+            background-color: transparent;
+            color: var(--color-primary);
+            border: 1px solid var(--color-primary);
+            padding: 10px 20px;
+            font-size: 14px;
+            font-weight: 600;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        button.secondary:hover {
+            background-color: var(--color-surface-muted);
+        }
+
+        /* Dynamic items lists (directors/signatories) */
+        .dynamic-section {
+            margin-top: 35px;
+            border-top: 1px solid var(--color-border);
+            padding-top: 25px;
+        }
+
+        .section-title {
+            font-family: var(--font-display);
+            font-size: 20px;
+            color: var(--color-primary);
+            margin-top: 0;
+            margin-bottom: 20px;
+        }
+
+        .dynamic-card {
+            background-color: var(--color-surface-muted);
+            border: 1px solid var(--color-border);
+            padding: 20px;
+            margin-bottom: 15px;
+            border-radius: 6px;
+            position: relative;
+        }
+
+        .dynamic-card h4 {
+            margin: 0 0 15px;
+            font-family: var(--font-sans);
+            font-size: 14px;
+            font-weight: 700;
+            text-transform: uppercase;
+            color: var(--color-text-muted);
+        }
+
+        .remove-btn {
+            position: absolute;
+            right: 15px;
+            top: 15px;
+            border: none;
+            background-color: var(--color-accent);
+            color: #ffffff;
+            cursor: pointer;
+            width: 24px;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            font-weight: bold;
+        }
+
+        .remove-btn:hover {
+            background-color: var(--color-accent-hover);
+        }
+
+        /* Statuses feedback */
+        .status {
+            display: none;
+            margin-top: 20px;
+            padding: 15px;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 500;
+            border: 1px solid;
+        }
+
+        .status.info {
+            background-color: #eaf1f7;
+            border-color: #bcd4e6;
+            color: #2b547e;
+        }
+
+        .status.success {
+            background-color: #edf7ed;
+            border-color: #cce8cc;
+            color: #1e4620;
+        }
+
+        .status.error {
+            background-color: #fdf2f2;
+            border-color: #f8b4b4;
+            color: #9b1c1c;
+        }
+
+        /* Table custom schema review editor */
+        .fields-editor-container {
+            width: 100%;
+            overflow-x: auto;
+            margin-top: 20px;
+            border: 1px solid var(--color-border);
+            border-radius: 6px;
+        }
+
+        .editor-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+
+        .editor-table th, 
+        .editor-table td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid var(--color-border);
+        }
+
+        .editor-table th {
+            background-color: var(--color-surface-muted);
+            font-weight: 600;
+            color: var(--color-primary);
+        }
+
+        .editor-table td input[type="text"],
+        .editor-table td select {
+            padding: 6px 10px;
+            font-size: 13px;
+        }
+
+        /* Loading Spinner */
+        .spinner {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255,255,255,.3);
+            border-radius: 50%;
+            border-top-color: #ffffff;
+            animation: spin 1s ease-in-out infinite;
+            margin-right: 10px;
+            vertical-align: middle;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        @media (max-width: 768px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+            .container {
+                margin: 20px auto;
+            }
+            .card {
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <h1>Dynamic PDF Form Generator</h1>
+        <p>Upload a template, scan dynamic fields using AI, and generate official ReportLab documents</p>
+    </header>
+
+    <div class="tabs">
+        <button class="tab active" onclick="switchTab('fillDocTab', this)">Fill Document</button>
+        <button class="tab" onclick="switchTab('createTemplateTab', this)">Create Template</button>
+    </div>
+
+    <!-- ================= TAB: FILL DOCUMENT ================= -->
+    <div id="fillDocTab" class="panel active">
+        <div class="card">
+            <h2>Select Document Template</h2>
+            <div class="form-group" style="margin-bottom: 20px;">
+                <label for="templateSelect">Template Name <span class="required">*</span></label>
+                <div style="display: flex; gap: 10px; align-items: center;">
+                    <select id="templateSelect" onchange="selectTemplate(this.value)" style="flex: 1;">
+                        <option value="">-- Choose a template --</option>
+                    </select>
+                    <button type="button" id="deleteTemplateBtn" onclick="deleteCurrentTemplate()" class="remove-btn" style="position: static; display: none; width: 42px; height: 42px; border-radius: 6px; font-size: 18px;" title="Delete this template">
+                        &times;
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <form id="dynamicInputForm" style="display: none;" onsubmit="handleFormSubmit(event)">
+            <div class="card">
+                <h2>Document Variables</h2>
+                <div id="dynamicFormContainer">
+                    <!-- Dynamic inputs populated by JS -->
+                </div>
+                
+                <div id="formStatus" class="status"></div>
+                
+                <div class="actions" style="margin-top: 30px;">
+                    <button type="submit" class="primary" id="generatePdfBtn">
+                        Generate & Download PDF
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
+    <!-- ================= TAB: CREATE TEMPLATE ================= -->
+    <div id="createTemplateTab" class="panel">
+        <div class="card">
+            <h2>AI PDF Template Parser</h2>
+            <p style="color: var(--color-text-muted); font-size: 14px; margin-top: -15px; margin-bottom: 25px;">
+                Upload a sample PDF document. Our AI parser agent will extract the text, analyze layout formatting, and automatically detect input parameters.
+            </p>
+
+            <form id="uploadForm" onsubmit="handleUploadSubmit(event)">
+                <div class="grid">
+                    <div class="form-group">
+                        <label for="uploadName">Template Name <span class="required">*</span></label>
+                        <input type="text" id="uploadName" required placeholder="e.g. Board Resolution">
+                    </div>
+                    <div class="form-group">
+                        <label for="uploadFile">Upload Sample PDF <span class="required">*</span></label>
+                        <input type="file" id="uploadFile" required accept=".pdf">
+                    </div>
+                </div>
+
+                <div id="uploadStatus" class="status"></div>
+
+                <div class="actions" style="margin-top: 25px;">
+                    <button type="submit" class="primary" id="uploadBtn">
+                        Upload & Analyze Template
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Dynamic field confirmation grid (displayed after uploading) -->
+        <div id="parseConfirmation" style="display:none;" class="card">
+            <h2>Confirm Identified Fields</h2>
+            <p style="color: var(--color-text-muted); font-size: 14px; margin-top: -15px; margin-bottom: 20px;">
+                Below are the input fields detected by our AI Agent. Review and adjust their settings (labels, input types, placeholder values) before saving.
+            </p>
+            
+            <div class="fields-editor-container">
+                <table class="editor-table">
+                    <thead>
+                        <tr>
+                            <th>Label Name</th>
+                            <th>Field Identifier (Key)</th>
+                            <th>Field Type</th>
+                            <th style="text-align: center;">Required</th>
+                            <th>Sample Placeholder</th>
+                        </tr>
+                    </thead>
+                    <tbody id="confirmationFieldsBody">
+                        <!-- Filled by JS -->
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="actions" style="margin-top: 25px; display: flex; gap: 10px;">
+                <button type="button" class="primary" onclick="submitFinalizedTemplate()">
+                    Save Template
+                </button>
+                <button type="button" class="secondary" onclick="cancelConfirmation()">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ----------------------------------------------------
+    // Tab Controller
+    // ----------------------------------------------------
+    function switchTab(panelId, btn) {
+        document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+        document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+        
+        document.getElementById(panelId).classList.add("active");
+        btn.classList.add("active");
+        
+        // Clear status flags when switching tabs
+        document.getElementById("uploadStatus").style.display = "none";
+        document.getElementById("formStatus").style.display = "none";
+    }
+
+    // ----------------------------------------------------
+    // Form and Template Initialization
+    // ----------------------------------------------------
+    let currentTemplate = null;
+    let parsedTemplateResult = null; // Store temp result during AI parse
+
+    document.addEventListener("DOMContentLoaded", () => {
+        loadTemplates();
+    });
+
+    async function loadTemplates() {
+        try {
+            const res = await fetch("/templates");
+            if (!res.ok) throw new Error("Could not retrieve templates from backend.");
+            const list = await res.json();
+            const select = document.getElementById("templateSelect");
+            
+            // Preserve selection if possible
+            const prevVal = select.value;
+            select.innerHTML = '<option value="">-- Choose a template --</option>';
+            list.forEach(t => {
+                const opt = document.createElement("option");
+                opt.value = t.id;
+                opt.textContent = t.name;
+                select.appendChild(opt);
+            });
+            
+            if (prevVal && list.some(t => t.id == prevVal)) {
+                select.value = prevVal;
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    }
+
+    async function selectTemplate(id) {
+        const form = document.getElementById("dynamicInputForm");
+        const container = document.getElementById("dynamicFormContainer");
+        const status = document.getElementById("formStatus");
+        const deleteBtn = document.getElementById("deleteTemplateBtn");
+        
+        status.style.display = "none";
+        
+        if (!id) {
+            form.style.display = "none";
+            container.innerHTML = "";
+            currentTemplate = null;
+            deleteBtn.style.display = "none";
+            return;
+        }
+
+        deleteBtn.style.display = "flex";
+        showStatus(status, "info", "Fetching document schema details...");
+        
+        try {
+            const res = await fetch(`/templates/${id}`);
+            if (!res.ok) throw new Error("Backend failed to load schema specifications.");
+            currentTemplate = await res.json();
+            
+            renderForm(currentTemplate.fields_schema);
+            form.style.display = "block";
+            status.style.display = "none";
+        } catch (e) {
+            showStatus(status, "error", "Failed to load template: " + e.message);
+            form.style.display = "none";
+        }
+    }
+
+    async function deleteCurrentTemplate() {
+        const select = document.getElementById("templateSelect");
+        const id = select.value;
+        if (!id) return;
+        
+        const templateName = select.options[select.selectedIndex].textContent;
+        
+        if (!confirm(`Are you sure you want to permanently delete the template "${templateName}"?`)) {
+            return;
+        }
+        
+        const status = document.getElementById("formStatus");
+        showStatus(status, "info", "Deleting template...");
+        
+        try {
+            const res = await fetch(`/templates/${id}`, {
+                method: "DELETE"
+            });
+            
+            if (!res.ok) {
+                const err = await res.json();
+                throw new Error(err.error || "Failed to delete template.");
+            }
+            
+            alert("Template deleted successfully!");
+            
+            // Clear selection and forms
+            select.value = "";
+            selectTemplate("");
+            
+            // Reload templates list
+            await loadTemplates();
+        } catch (e) {
+            showStatus(status, "error", "Failed to delete: " + e.message);
+        }
+    }
+
+    // ----------------------------------------------------
+    // Form Renderer Engine
+    // ----------------------------------------------------
+    function renderForm(schema) {
+        const container = document.getElementById("dynamicFormContainer");
+        container.innerHTML = "";
+        
+        const fields = schema.fields || [];
+        const normalFields = fields.filter(f => f.type !== 'table');
+        const tableFields = fields.filter(f => f.type === 'table');
+        
+        // 1. Render normal inputs in a CSS grid
+        if (normalFields.length > 0) {
+            const grid = document.createElement("div");
+            grid.className = "grid";
+            
+            normalFields.forEach(field => {
+                const group = document.createElement("div");
+                group.className = "form-group";
+                if (field.type === 'textarea') {
+                    group.classList.add("full");
+                }
+                
+                const label = document.createElement("label");
+                label.innerHTML = `${field.label} ${field.required ? '<span class="required">*</span>' : ''}`;
+                group.appendChild(label);
+                
+                let input;
+                if (field.type === 'textarea') {
+                    input = document.createElement("textarea");
+                    input.placeholder = field.placeholder || "";
+                } else {
+                    input = document.createElement("input");
+                    input.type = field.type === 'date' ? 'date' : (field.type === 'number' ? 'number' : 'text');
+                    input.placeholder = field.placeholder || "";
+                }
+                input.name = field.name;
+                input.id = `input_${field.name}`;
+                input.required = !!field.required;
+                input.className = "form-control";
+                
+                group.appendChild(input);
+                grid.appendChild(group);
+            });
+            
+            container.appendChild(grid);
+        }
+        
+        // 2. Render dynamic tables (e.g. Directors, Signatories)
+        tableFields.forEach(field => {
+            const section = document.createElement("div");
+            section.className = "dynamic-section";
+            
+            const title = document.createElement("h3");
+            title.className = "section-title";
+            title.textContent = field.label;
+            section.appendChild(title);
+            
+            const cardContainer = document.createElement("div");
+            cardContainer.id = `table_container_${field.name}`;
+            section.appendChild(cardContainer);
+            
+            const addBtn = document.createElement("button");
+            addBtn.type = "button";
+            addBtn.className = "secondary";
+            addBtn.textContent = `+ Add ${singularize(field.label)}`;
+            addBtn.onclick = () => addTableRow(field, cardContainer.id);
+            
+            section.appendChild(cardContainer);
+            section.appendChild(addBtn);
+            container.appendChild(section);
+            
+            // Add a single starter row automatically
+            addTableRow(field, cardContainer.id);
+        });
+    }
+
+    function singularize(word) {
+        // Simple singular helper (e.g., Directors List -> Director, Signatories -> Signatory)
+        let name = word.replace(/List/i, "").trim();
+        if (name.endsWith("ies")) {
+            return name.substring(0, name.length - 3) + "y";
+        }
+        if (name.endsWith("s")) {
+            return name.substring(0, name.length - 1);
+        }
+        return name;
+    }
+
+    function addTableRow(fieldSchema, containerId) {
+        const container = document.getElementById(containerId);
+        const rowIdx = container.children.length + 1;
+        
+        const card = document.createElement("div");
+        card.className = "dynamic-card";
+        
+        const h4 = document.createElement("h4");
+        h4.textContent = `${singularize(fieldSchema.label)} ${rowIdx}`;
+        card.appendChild(h4);
+        
+        // Remove Row Button
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "remove-btn";
+        removeBtn.innerHTML = "&times;";
+        removeBtn.onclick = () => {
+            card.remove();
+            recalculateRowIndices(fieldSchema, containerId);
+        };
+        card.appendChild(removeBtn);
+        
+        const grid = document.createElement("div");
+        grid.className = "grid";
+        
+        const columns = fieldSchema.columns || [];
+        const visibleCols = columns.filter(c => !c.hidden);
+        const hiddenCols = columns.filter(c => c.hidden);
+        
+        // Configure column template ratios depending on visible count
+        if (visibleCols.length === 3) {
+            grid.style.gridTemplateColumns = "2fr 2fr 1.2fr";
+        } else if (visibleCols.length === 2) {
+            grid.style.gridTemplateColumns = "1fr 1fr";
+        } else {
+            grid.style.gridTemplateColumns = `repeat(${visibleCols.length}, 1fr)`;
+        }
+        
+        // Store hidden fields (e.g. sr_no)
+        hiddenCols.forEach(col => {
+            const input = document.createElement("input");
+            input.type = "hidden";
+            input.className = `col-input-${col.name}`;
+            if (col.name === 'sr_no') {
+                input.value = rowIdx;
+            }
+            card.appendChild(input);
+        });
+        
+        // Build visible inputs
+        visibleCols.forEach(col => {
+            const group = document.createElement("div");
+            group.className = "form-group";
+            
+            const label = document.createElement("label");
+            label.innerHTML = `${col.label} ${col.required ? '<span class="required">*</span>' : ''}`;
+            group.appendChild(label);
+            
+            const input = document.createElement("input");
+            input.type = col.type === 'number' ? 'number' : 'text';
+            input.placeholder = col.placeholder || "";
+            input.required = !!col.required;
+            input.className = `col-input-${col.name}`;
+            if (col.pattern) {
+                input.pattern = col.pattern;
+            }
+            
+            group.appendChild(input);
+            grid.appendChild(group);
+        });
+        
+        card.appendChild(grid);
+        container.appendChild(card);
+    }
+
+    function recalculateRowIndices(fieldSchema, containerId) {
+        const container = document.getElementById(containerId);
+        const cards = container.children;
+        const singularName = singularize(fieldSchema.label);
+        
+        for (let i = 0; i < cards.length; i++) {
+            const card = cards[i];
+            const rowIdx = i + 1;
+            card.querySelector("h4").textContent = `${singularName} ${rowIdx}`;
+            
+            // Adjust serial number auto-increment values
+            const srInput = card.querySelector(".col-input-sr_no");
+            if (srInput) {
+                srInput.value = rowIdx;
+            }
+        }
+    }
+
+    // ----------------------------------------------------
+    // PDF Generation Request Payload Compiler
+    // ----------------------------------------------------
+    async function handleFormSubmit(event) {
+        event.preventDefault();
+        
+        if (!currentTemplate) return;
+        
+        const btn = document.getElementById("generatePdfBtn");
+        const status = document.getElementById("formStatus");
+        
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>Compiling PDF...';
+        status.style.display = "none";
+        
+        try {
+            const payload = {};
+            const schema = currentTemplate.fields_schema;
+            const fields = schema.fields || [];
+            
+            // Collect single values
+            fields.filter(f => f.type !== 'table').forEach(field => {
+                const el = document.getElementById(`input_${field.name}`);
+                payload[field.name] = el ? el.value.trim() : "";
+            });
+            
+            // Collect nested table rows
+            fields.filter(f => f.type === 'table').forEach(field => {
+                const rows = [];
+                const container = document.getElementById(`table_container_${field.name}`);
+                const cards = container.querySelectorAll(".dynamic-card");
+                
+                cards.forEach(card => {
+                    const rowObj = {};
+                    field.columns.forEach(col => {
+                        const inputEl = card.querySelector(`.col-input-${col.name}`);
+                        if (inputEl) {
+                            let val = inputEl.value.trim();
+                            if (col.type === 'number') {
+                                val = parseInt(val, 10) || 0;
+                            }
+                            rowObj[col.name] = val;
+                        }
+                    });
+                    rows.push(rowObj);
+                });
+                
+                payload[field.name] = rows;
+            });
+            
+            // Send payload to backend
+            const res = await fetch(`/templates/${currentTemplate.id}/generate`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(payload)
+            });
+            
+            if (!res.ok) {
+                const errorResult = await res.json();
+                throw new Error(errorResult.detail || "Failed to generate PDF document.");
+            }
+            
+            // Trigger browser PDF download dialog
+            const blob = await res.blob();
+            let filename = `${currentTemplate.name.replace(/\s+/g, '_')}_document.pdf`;
+            const disposition = res.headers.get("Content-Disposition");
+            if (disposition) {
+                const match = disposition.match(/filename="?([^"]+)"?/);
+                if (match) filename = match[1];
+            }
+            
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            window.URL.revokeObjectURL(url);
+            
+            showStatus(status, "success", "PDF downloaded successfully!");
+        } catch (e) {
+            showStatus(status, "error", e.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "Generate & Download PDF";
+        }
+    }
+
+    // ----------------------------------------------------
+    // PDF Document Upload & Parse Flow
+    // ----------------------------------------------------
+    async function handleUploadSubmit(event) {
+        event.preventDefault();
+        
+        const fileInput = document.getElementById("uploadFile");
+        const nameInput = document.getElementById("uploadName");
+        const btn = document.getElementById("uploadBtn");
+        const status = document.getElementById("uploadStatus");
+        const confirmationCard = document.getElementById("parseConfirmation");
+        
+        if (fileInput.files.length === 0) return;
+        
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span>Analyzing with AI Agent...';
+        status.style.display = "none";
+        confirmationCard.style.display = "none";
+        
+        const formData = new FormData();
+        formData.append("file", fileInput.files[0]);
+        formData.append("name", nameInput.value.trim());
+        
+        try {
+            showStatus(status, "info", "Uploading PDF document to agent parser... (this takes around 10-15 seconds for LLM analysis)");
+            
+            const res = await fetch("/templates/parse", {
+                method: "POST",
+                body: formData
+            });
+            
+            if (!res.ok) {
+                const errJson = await res.json();
+                throw new Error(errJson.detail || "Unable to extract template structures.");
+            }
+            
+            parsedTemplateResult = await res.json();
+            
+            // Pop the confirmation grid
+            showConfirmationGrid(parsedTemplateResult);
+            showStatus(status, "success", "PDF parsed successfully! Review the extracted field mappings below.");
+        } catch (e) {
+            showStatus(status, "error", e.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "Upload & Analyze Template";
+        }
+    }
+
+    function showConfirmationGrid(result) {
+        const tbody = document.getElementById("confirmationFieldsBody");
+        tbody.innerHTML = "";
+        
+        const fields = result.fields_schema.fields || [];
+        fields.forEach((field, index) => {
+            const tr = document.createElement("tr");
+            
+            tr.innerHTML = `
+                <td>
+                    <input type="text" class="edit-label" value="${escapeHtml(field.label)}" data-index="${index}" style="font-weight: 500;">
+                </td>
+                <td>
+                    <input type="text" class="edit-name" value="${escapeHtml(field.name)}" data-index="${index}" readonly style="background-color: #f3edd9; color: #5c5549; cursor: not-allowed;">
+                </td>
+                <td>
+                    <select class="edit-type" data-index="${index}">
+                        <option value="string" ${field.type === 'string' ? 'selected' : ''}>Text Field</option>
+                        <option value="textarea" ${field.type === 'textarea' ? 'selected' : ''}>Paragraph Area</option>
+                        <option value="date" ${field.type === 'date' ? 'selected' : ''}>Calendar Date</option>
+                        <option value="number" ${field.type === 'number' ? 'selected' : ''}>Number</option>
+                        <option value="table" ${field.type === 'table' ? 'selected' : ''}>Dynamic Table / List</option>
+                    </select>
+                </td>
+                <td style="text-align: center;">
+                    <input type="checkbox" class="edit-required" ${field.required ? 'checked' : ''} data-index="${index}" style="width: 16px; height: 16px; accent-color: var(--color-primary);">
+                </td>
+                <td>
+                    <input type="text" class="edit-placeholder" value="${escapeHtml(field.placeholder || '')}" data-index="${index}">
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+        
+        const confirmationCard = document.getElementById("parseConfirmation");
+        confirmationCard.style.display = "block";
+        confirmationCard.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    async function submitFinalizedTemplate() {
+        if (!parsedTemplateResult) return;
+        
+        const status = document.getElementById("uploadStatus");
+        const tbody = document.getElementById("confirmationFieldsBody");
+        const rows = tbody.querySelectorAll("tr");
+        const finalizedFields = [];
+        
+        rows.forEach(row => {
+            const labelInput = row.querySelector(".edit-label");
+            const index = parseInt(labelInput.getAttribute("data-index"), 10);
+            const originalField = parsedTemplateResult.fields_schema.fields[index];
+            
+            const label = labelInput.value.trim();
+            const type = row.querySelector(".edit-type").value;
+            const required = row.querySelector(".edit-required").checked;
+            const placeholder = row.querySelector(".edit-placeholder").value.trim();
+            
+            const updatedField = {
+                ...originalField,
+                label: label,
+                type: type,
+                required: required,
+                placeholder: placeholder
+            };
+            
+            finalizedFields.push(updatedField);
+        });
+        
+        const payload = {
+            name: parsedTemplateResult.name,
+            fields_schema: {
+                fields: finalizedFields
+            },
+            layout_template: parsedTemplateResult.layout_template
+        };
+        
+        try {
+            showStatus(status, "info", "Saving template config to SQLite database...");
+            
+            const response = await fetch("/templates", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(payload)
+            });
+            
+            const saveRes = await response.json();
+            if (!response.ok) throw new Error(saveRes.detail || "Unable to store template settings.");
+            
+            // Clean up states
+            document.getElementById("parseConfirmation").style.display = "none";
+            document.getElementById("uploadForm").reset();
+            parsedTemplateResult = null;
+            
+            // Load templates and select new one
+            await loadTemplates();
+            
+            // Switch tabs
+            switchTab('fillDocTab', document.querySelector('.tab[onclick*="fillDocTab"]'));
+            
+            // Select template dropdown row
+            const select = document.getElementById("templateSelect");
+            select.value = saveRes.id;
+            selectTemplate(saveRes.id);
+            
+            alert(`Template "${payload.name}" successfully parsed, reviewed, and stored in database!`);
+        } catch (e) {
+            showStatus(status, "error", e.message);
+        }
+    }
+
+    function cancelConfirmation() {
+        document.getElementById("parseConfirmation").style.display = "none";
+        parsedTemplateResult = null;
+        document.getElementById("uploadForm").reset();
+    }
+
+    // ----------------------------------------------------
+    // Layout and UI Helpers
+    // ----------------------------------------------------
+    function showStatus(element, type, message) {
+        element.className = `status ${type}`;
+        element.innerHTML = message;
+        element.style.display = "block";
+    }
+
+    function escapeHtml(text) {
+        if (!text) return "";
+        return text.toString()
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+</script>
+
+</body>
+</html>

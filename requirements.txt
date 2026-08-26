@@ -1,0 +1,10 @@
+flask
+requests
+fastapi
+uvicorn
+reportlab
+pydantic
+google-genai
+pypdf
+python-multipart
+pymupdf

@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Local configuration and secrets
+.env
+
+# SQLite database (created and seeded at startup)
+*.db
+*.db-shm
+*.db-wal
+
+# Generated output
+*.pdf
+parsed_template_result.json
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

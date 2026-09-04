@@ -1,16 +1,123 @@
-import sqlite3
-import os
 import json
+import logging
+import os
+import sqlite3
+from contextlib import contextmanager
+from threading import Lock
+
+logger = logging.getLogger(__name__)
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "database.db")
 
+# Templates are immutable once created (create/delete only), so parsed schemas are
+# cached in-process and invalidated on write instead of being re-parsed per request.
+_template_cache = {}
+_cache_lock = Lock()
+
+
 def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
     return conn
 
-def init_db():
+
+@contextmanager
+def db_conn(commit: bool = False):
+    """Connection scope that always closes, and rolls back a failed write."""
     conn = get_db_connection()
+    try:
+        yield conn
+        if commit:
+            conn.commit()
+    except Exception:
+        if commit:
+            conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def invalidate_template_cache(template_id: int = None):
+    with _cache_lock:
+        if template_id is None:
+            _template_cache.clear()
+        else:
+            _template_cache.pop(template_id, None)
+
+
+def list_templates() -> list:
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, name, created_at FROM templates ORDER BY id"
+        ).fetchall()
+    return [{"id": r["id"], "name": r["name"], "created_at": r["created_at"]} for r in rows]
+
+
+def get_template(template_id: int):
+    """Returns the template with its JSON columns already parsed, or None."""
+    with _cache_lock:
+        cached = _template_cache.get(template_id)
+    if cached is not None:
+        return cached
+
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT id, name, fields_schema, layout_template, created_at "
+            "FROM templates WHERE id = ?",
+            (template_id,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    template = {
+        "id": row["id"],
+        "name": row["name"],
+        "fields_schema": json.loads(row["fields_schema"]),
+        "layout_template": json.loads(row["layout_template"]),
+        "created_at": row["created_at"],
+    }
+    with _cache_lock:
+        _template_cache[template_id] = template
+    return template
+
+
+def get_template_id_by_name(name: str):
+    with db_conn() as conn:
+        row = conn.execute("SELECT id FROM templates WHERE name = ?", (name,)).fetchone()
+    return row["id"] if row else None
+
+
+def create_template(name: str, fields_schema: dict, layout_template: dict) -> int:
+    """Inserts a template and returns its id. Raises sqlite3.IntegrityError on duplicate name."""
+    with db_conn(commit=True) as conn:
+        cursor = conn.execute(
+            "INSERT INTO templates (name, fields_schema, layout_template) VALUES (?, ?, ?)",
+            (name, json.dumps(fields_schema), json.dumps(layout_template)),
+        )
+        new_id = cursor.lastrowid
+    invalidate_template_cache()
+    return new_id
+
+
+def delete_template(template_id: int) -> bool:
+    """Returns True if a row was deleted, False if the template did not exist."""
+    with db_conn(commit=True) as conn:
+        cursor = conn.execute("DELETE FROM templates WHERE id = ?", (template_id,))
+        deleted = cursor.rowcount > 0
+    invalidate_template_cache(template_id)
+    return deleted
+
+
+def init_db():
+    with db_conn(commit=True) as conn:
+        # WAL is persisted in the database file; it lets reads run alongside a write.
+        conn.execute("PRAGMA journal_mode=WAL")
+        _init_schema_and_seed(conn)
+    invalidate_template_cache()
+
+
+def _init_schema_and_seed(conn):
     cursor = conn.cursor()
     
     # Create templates table
@@ -27,7 +134,7 @@ def init_db():
     # Check if we need to seed the default templates
     cursor.execute("SELECT COUNT(*) FROM templates")
     if cursor.fetchone()[0] == 0:
-        print("Seeding database with default templates...")
+        logger.info("Seeding database with default templates...")
         
         # 1. List of Directors Template
         directors_schema = {
@@ -328,10 +435,8 @@ def init_db():
             ("Form 48 Agent Authorisation", json.dumps(form_48_schema), json.dumps(form_48_layout))
         )
         
-        conn.commit()
-        print("Default templates seeded successfully.")
-        
-    conn.close()
+        logger.info("Default templates seeded successfully.")
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     init_db()

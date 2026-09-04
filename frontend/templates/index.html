@@ -509,6 +509,9 @@
     // ----------------------------------------------------
     let currentTemplate = null;
     let parsedTemplateResult = null; // Store temp result during AI parse
+    // Schemas are immutable once stored, so a selected template is fetched once
+    // and re-used when the user switches back to it.
+    const templateCache = new Map();
 
     document.addEventListener("DOMContentLoaded", () => {
         loadTemplates();
@@ -556,12 +559,18 @@
         }
 
         deleteBtn.style.display = "flex";
-        showStatus(status, "info", "Fetching document schema details...");
         
         try {
-            const res = await fetch(`/templates/${id}`);
-            if (!res.ok) throw new Error("Backend failed to load schema specifications.");
-            currentTemplate = await res.json();
+            const cached = templateCache.get(String(id));
+            if (cached) {
+                currentTemplate = cached;
+            } else {
+                showStatus(status, "info", "Fetching document schema details...");
+                const res = await fetch(`/templates/${id}`);
+                if (!res.ok) throw new Error("Backend failed to load schema specifications.");
+                currentTemplate = await res.json();
+                templateCache.set(String(id), currentTemplate);
+            }
             
             renderForm(currentTemplate.fields_schema);
             form.style.display = "block";
@@ -596,6 +605,7 @@
                 throw new Error(err.error || "Failed to delete template.");
             }
             
+            templateCache.delete(String(id));
             alert("Template deleted successfully!");
             
             // Clear selection and forms
@@ -686,6 +696,13 @@
         });
     }
 
+    // Column values may be any string the parser produced, so they are matched on a
+    // data attribute (escaped) instead of being interpolated into a class selector.
+    function colSelector(name) {
+        const value = window.CSS && CSS.escape ? CSS.escape(name) : String(name);
+        return `[data-col="${value}"]`;
+    }
+
     function singularize(word) {
         // Simple singular helper (e.g., Directors List -> Director, Signatories -> Signatory)
         let name = word.replace(/List/i, "").trim();
@@ -740,7 +757,8 @@
         hiddenCols.forEach(col => {
             const input = document.createElement("input");
             input.type = "hidden";
-            input.className = `col-input-${col.name}`;
+            input.className = "col-input";
+            input.dataset.col = col.name;
             if (col.name === 'sr_no') {
                 input.value = rowIdx;
             }
@@ -760,7 +778,8 @@
             input.type = col.type === 'number' ? 'number' : 'text';
             input.placeholder = col.placeholder || "";
             input.required = !!col.required;
-            input.className = `col-input-${col.name}`;
+            input.className = "col-input";
+            input.dataset.col = col.name;
             if (col.pattern) {
                 input.pattern = col.pattern;
             }
@@ -784,7 +803,7 @@
             card.querySelector("h4").textContent = `${singularName} ${rowIdx}`;
             
             // Adjust serial number auto-increment values
-            const srInput = card.querySelector(".col-input-sr_no");
+            const srInput = card.querySelector('[data-col="sr_no"]');
             if (srInput) {
                 srInput.value = rowIdx;
             }
@@ -826,7 +845,7 @@
                 cards.forEach(card => {
                     const rowObj = {};
                     field.columns.forEach(col => {
-                        const inputEl = card.querySelector(`.col-input-${col.name}`);
+                        const inputEl = card.querySelector(colSelector(col.name));
                         if (inputEl) {
                             let val = inputEl.value.trim();
                             if (col.type === 'number') {

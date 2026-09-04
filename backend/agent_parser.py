@@ -1,70 +1,134 @@
-import os
+import asyncio
 import json
+import logging
+import os
+import re
+
 import pypdf
 import pymupdf as fitz  # PyMuPDF
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-def parse_pdf_to_template(pdf_path: str, template_name: str) -> dict:
-    """
-    Parses a PDF using pypdf to extract raw text, renders page images using PyMuPDF,
-    then prompts Gemini (multimodal) to generate a fields schema and layout template.
-    """
-    if not os.path.exists(pdf_path):
-        raise FileNotFoundError(f"PDF file not found at path: {pdf_path}")
+logger = logging.getLogger(__name__)
 
-    # 1. Read PDF text
+# Model id and request budget are configuration, not literals buried in the call.
+DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_TIMEOUT_MS = 120_000
+MAX_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 1.5
+
+
+def get_model_name() -> str:
+    return os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
+
+
+def get_timeout_ms() -> int:
+    try:
+        return int(os.environ.get("GEMINI_TIMEOUT_MS", DEFAULT_TIMEOUT_MS))
+    except ValueError:
+        return DEFAULT_TIMEOUT_MS
+
+
+# ----------------------------------------------------
+# Response contract
+# ----------------------------------------------------
+# The layout element tree is recursive and heterogeneous (a "columns" element
+# nests arbitrary elements), which Gemini's response_schema cannot express, so
+# the response is requested as JSON and then validated against these models.
+# A response that does not fit the contract is retried rather than handed to the
+# PDF compiler, where it would surface as an opaque 500 at generation time.
+
+class TemplateColumn(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    type: str = "string"
+    label: str = ""
+    required: bool = False
+
+
+class TemplateField(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    type: str
+    label: str = ""
+    required: bool = False
+    columns: list[TemplateColumn] | None = None
+
+
+class FieldsSchema(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    fields: list[TemplateField]
+
+
+class LayoutTemplate(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    elements: list[dict]
+
+
+class ParsedTemplate(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    fields_schema: FieldsSchema
+    layout_template: LayoutTemplate
+
+
+_JSON_FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
+
+
+def _extract_json(text: str) -> dict:
+    """Parses the model response, tolerating markdown fences and trailing prose."""
+    if not text:
+        raise ValueError("empty response")
+
+    cleaned = _JSON_FENCE.sub("", text.strip())
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+
+    # Fall back to the outermost JSON object in the response.
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start == -1 or end <= start:
+        raise ValueError("response contained no JSON object")
+    return json.loads(cleaned[start:end + 1])
+
+
+# ----------------------------------------------------
+# PDF reading (CPU-bound, run off the event loop)
+# ----------------------------------------------------
+def _read_pdf_text(pdf_path: str) -> str:
     reader = pypdf.PdfReader(pdf_path)
-    full_text = ""
-    for page in reader.pages:
-        full_text += page.extract_text() or ""
-        
-    if not full_text.strip():
-        raise ValueError("Could not extract any text from the PDF. The file might be scanned, image-only, or empty.")
-        
-    # 2. Render PDF pages as PNG images for visual layout analysis
+    return "".join(page.extract_text() or "" for page in reader.pages)
+
+
+def _render_pdf_images(pdf_path: str) -> list:
+    """Renders each page to PNG bytes for visual layout analysis."""
     images_bytes = []
     try:
         doc = fitz.open(pdf_path)
-        for page_num in range(len(doc)):
-            page = doc.load_page(page_num)
-            zoom = 2.0  # Render at 2x resolution to ensure clear text and element lines
-            mat = fitz.Matrix(zoom, zoom)
-            pix = page.get_pixmap(matrix=mat)
-            images_bytes.append(pix.tobytes("png"))
-        doc.close()
+        try:
+            for page_num in range(len(doc)):
+                page = doc.load_page(page_num)
+                zoom = 2.0  # Render at 2x resolution to ensure clear text and element lines
+                mat = fitz.Matrix(zoom, zoom)
+                pix = page.get_pixmap(matrix=mat)
+                images_bytes.append(pix.tobytes("png"))
+        finally:
+            doc.close()
     except Exception as e:
-        print(f"Warning: Failed to render PDF pages to images using PyMuPDF: {e}")
+        logger.warning("Failed to render PDF pages to images using PyMuPDF: %s", e)
+    return images_bytes
 
-    # 3. Call Gemini API
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY environment variable is not set. Please configure it to enable template parsing.")
-        
-    # Initialize standard google-genai Client
-    client = genai.Client(api_key=api_key)
-    
-    # 4. Construct multimodal prompt payload
-    contents = [
-        "You are an expert document designer and PDF template generator.",
-        "Your goal is to analyze the raw text and visual page layouts of the provided document template. "
-        "You will identify all dynamic inputs (fields, textareas, tables, signatories) and write a "
-        "ReportLab layout template description matching the original formatting, alignment, margins, "
-        "spacers, and bold/regular font styles as closely as possible.",
-        f"\nHere is the raw text extracted from the PDF template:\n---\n{full_text}\n---"
-    ]
-    
-    # Append visual images of pages to content
-    for idx, img_bytes in enumerate(images_bytes):
-        contents.append(f"\nBelow is the visual page image for Page {idx + 1} of the template:")
-        contents.append(
-            types.Part.from_bytes(
-                data=img_bytes,
-                mime_type="image/png",
-            )
-        )
-        
-    prompt = f"""
+
+def _build_prompt(template_name: str) -> str:
+    return f"""
 Based on the raw text and visual page layout images above, generate a structured JSON object.
 
 The output JSON must match this schema:
@@ -73,12 +137,12 @@ The output JSON must match this schema:
   "fields_schema": {{
     "fields": [
       {{
-        "name": "field_identifier", 
+        "name": "field_identifier",
         "type": "string" | "textarea" | "date" | "number" | "table",
         "label": "User facing field label",
         "required": true | false,
         "placeholder": "Sample placeholder text based on the PDF content",
-        "columns": [ 
+        "columns": [
           // Only required if type is "table". List of fields for each row:
           {{
             "name": "column_identifier",
@@ -117,24 +181,107 @@ Formatting Guidelines:
 3. Spacers: Insert a `"spacer"` element with appropriate height (e.g. 10 to 45) to mimic the visual gaps in the original PDF layout.
 4. Width Constraints (To-address): If the PDF has a recipient "To, ..." block, construct a `"columns"` element containing the block on the left column, constrained to exactly 30% width (`colWidths` e.g., `[151.2, 352.8]`).
 5. Alternating table colors and styles: If a table has alternating grey backgrounds or specific border styling, configure `"headerBackground"`, `"gridColor"`, and `"rowBackgrounds"` accordingly.
+6. Field identifiers: every `name` and column `name` must be a lowercase snake_case identifier (letters, digits and underscores only, never starting with a digit).
 
 Return valid, standard JSON ONLY. Do not wrap in markdown code blocks like ```json.
 """
-    contents.append(prompt)
 
-    # Use gemini-2.5-flash as the multimodal model
-    response = client.models.generate_content(
-        model='gemini-3.5-flash-lite',
-        contents=contents,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
+
+async def parse_pdf_to_template(pdf_path: str, template_name: str) -> dict:
+    """
+    Parses a PDF using pypdf to extract raw text, renders page images using PyMuPDF,
+    then prompts Gemini (multimodal) to generate a fields schema and layout template.
+
+    The blocking PDF work runs in a worker thread and the model call is awaited, so
+    an in-flight parse does not occupy the event loop or a request worker thread.
+    """
+    if not os.path.exists(pdf_path):
+        raise FileNotFoundError(f"PDF file not found at path: {pdf_path}")
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY environment variable is not set. Please configure it to enable template parsing.")
+
+    # 1. Read PDF text and 2. render page images (both CPU-bound / blocking)
+    full_text = await asyncio.to_thread(_read_pdf_text, pdf_path)
+    if not full_text.strip():
+        raise ValueError("Could not extract any text from the PDF. The file might be scanned, image-only, or empty.")
+
+    images_bytes = await asyncio.to_thread(_render_pdf_images, pdf_path)
+
+    # 3. Construct multimodal prompt payload
+    contents = [
+        "You are an expert document designer and PDF template generator.",
+        "Your goal is to analyze the raw text and visual page layouts of the provided document template. "
+        "You will identify all dynamic inputs (fields, textareas, tables, signatories) and write a "
+        "ReportLab layout template description matching the original formatting, alignment, margins, "
+        "spacers, and bold/regular font styles as closely as possible.",
+        f"\nHere is the raw text extracted from the PDF template:\n---\n{full_text}\n---"
+    ]
+
+    for idx, img_bytes in enumerate(images_bytes):
+        contents.append(f"\nBelow is the visual page image for Page {idx + 1} of the template:")
+        contents.append(
+            types.Part.from_bytes(
+                data=img_bytes,
+                mime_type="image/png",
+            )
         )
+
+    contents.append(_build_prompt(template_name))
+
+    # 4. Call Gemini, retrying a malformed or off-contract response
+    client = genai.Client(api_key=api_key)
+    model = get_model_name()
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        http_options=types.HttpOptions(timeout=get_timeout_ms()),
     )
-    
-    try:
-        # Parse the JSON response
-        result = json.loads(response.text.strip())
+
+    last_error = None
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        attempt_contents = list(contents)
+        if last_error is not None:
+            attempt_contents.append(
+                "Your previous response was rejected because it did not satisfy the contract: "
+                f"{last_error}. Return the corrected JSON object only."
+            )
+
+        try:
+            response = await client.aio.models.generate_content(
+                model=model,
+                contents=attempt_contents,
+                config=config,
+            )
+        except Exception as e:
+            last_error = f"{type(e).__name__}: {e}"
+            logger.warning(
+                "Gemini call failed (attempt %d/%d): %s", attempt, MAX_ATTEMPTS, last_error
+            )
+            if attempt == MAX_ATTEMPTS:
+                raise RuntimeError(f"Gemini request failed after {MAX_ATTEMPTS} attempts: {last_error}") from e
+            await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+            continue
+
+        try:
+            payload = _extract_json(response.text)
+            parsed = ParsedTemplate.model_validate(payload)
+        except (ValueError, ValidationError) as e:
+            last_error = str(e)
+            logger.warning(
+                "Gemini returned an off-contract template (attempt %d/%d): %s",
+                attempt, MAX_ATTEMPTS, last_error,
+            )
+            if attempt == MAX_ATTEMPTS:
+                raise ValueError(
+                    f"LLM did not return a valid template structure after {MAX_ATTEMPTS} attempts: {last_error}"
+                ) from e
+            await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+            continue
+
+        # The requested name wins over whatever the model echoed back.
+        result = parsed.model_dump(exclude_none=True)
+        result["name"] = template_name
         return result
-    except Exception as e:
-        print(f"Failed to parse Gemini response as JSON: {response.text}")
-        raise ValueError(f"LLM did not return a valid JSON structure: {str(e)}")
+
+    raise ValueError(f"Template parsing failed: {last_error}")

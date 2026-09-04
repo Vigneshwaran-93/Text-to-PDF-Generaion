@@ -15,11 +15,12 @@ def load_env():
 
 load_env()
 
-import tempfile
+import datetime
+import logging
 import re
-import json
 import sqlite3
-import traceback
+import tempfile
+from functools import lru_cache
 # Add parent directory and backend directories to path
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, parent_dir)
@@ -33,6 +34,15 @@ from pydantic import BaseModel
 import database
 from dynamic_pdf_generator import generate_dynamic_pdf
 from agent_parser import parse_pdf_to_template
+
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# Uploads are streamed to disk in chunks rather than buffered whole in memory.
+UPLOAD_CHUNK_SIZE = 1024 * 1024
 
 app = FastAPI(
     title="Document PDF Generator API (Dynamic)",
@@ -59,11 +69,70 @@ def remove_temp_file(path: str):
         if os.path.exists(path):
             os.remove(path)
     except Exception as e:
-        print(f"Error removing temporary file {path}: {e}")
+        logger.warning("Error removing temporary file %s: %s", path, e)
 
 def re_safe_filename(name: str) -> str:
     cleaned = re.sub(r'[^\w\s-]', '', name).strip()
     return re.sub(r'[-\s]+', '_', cleaned)
+
+
+# ----------------------------------------------------
+# Dynamic payload validation
+# ----------------------------------------------------
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@lru_cache(maxsize=512)
+def _compiled_pattern(pattern: str):
+    """Compiles (and caches) a schema-supplied regex. Returns None if it is invalid."""
+    try:
+        return re.compile(pattern)
+    except re.error as e:
+        logger.warning("Ignoring invalid pattern %r in template schema: %s", pattern, e)
+        return None
+
+
+def _is_blank(value) -> bool:
+    return (
+        value is None
+        or (isinstance(value, str) and not value.strip())
+        or (isinstance(value, (list, dict)) and not value)
+    )
+
+
+def _validate_scalar(spec: dict, value, where: str, errors: list):
+    """Type- and pattern-checks a single scalar value against its field/column spec."""
+    label = spec.get("label") or spec.get("name")
+    field_type = spec.get("type", "string")
+
+    if isinstance(value, (list, dict)):
+        errors.append(f"{where}'{label}' must be a single value")
+        return
+
+    if field_type == "number":
+        try:
+            float(value)
+        except (TypeError, ValueError):
+            errors.append(f"{where}'{label}' must be a number")
+            return
+    elif field_type == "date":
+        text = str(value).strip()
+        valid = bool(_ISO_DATE.match(text))
+        if valid:
+            try:
+                datetime.date.fromisoformat(text)
+            except ValueError:
+                valid = False
+        if not valid:
+            errors.append(f"{where}'{label}' must be a valid date (YYYY-MM-DD)")
+            return
+
+    pattern = spec.get("pattern")
+    if pattern:
+        compiled = _compiled_pattern(pattern)
+        if compiled is not None and not compiled.match(str(value)):
+            errors.append(f"{where}'{label}' format is invalid")
+
 
 def validate_dynamic_payload(schema: dict, data: dict):
     errors = []
@@ -72,18 +141,18 @@ def validate_dynamic_payload(schema: dict, data: dict):
         name = field.get("name")
         field_type = field.get("type")
         required = field.get("required", False)
-        
+        label = field.get("label", name)
+
         value = data.get(name)
-        
+
         # Check presence
-        if required:
-            if value is None or (isinstance(value, str) and not value.strip()) or (isinstance(value, list) and not value):
-                errors.append(f"Field '{field.get('label', name)}' is required")
-                continue
-                
+        if required and _is_blank(value):
+            errors.append(f"Field '{label}' is required")
+            continue
+
         if value is None:
             continue
-            
+
         # Check type specific validations
         if field_type == "table":
             if not isinstance(value, list):
@@ -91,21 +160,28 @@ def validate_dynamic_payload(schema: dict, data: dict):
                 continue
             columns = field.get("columns", [])
             for row_idx, row in enumerate(value):
+                if not isinstance(row, dict):
+                    errors.append(f"Row {row_idx + 1} of '{label}' must be an object")
+                    continue
                 for col in columns:
                     col_name = col.get("name")
-                    col_required = col.get("required", False)
                     col_val = row.get(col_name)
-                    
-                    if col_required:
-                        if col_val is None or (isinstance(col_val, str) and not col_val.strip()):
-                            errors.append(f"Row {row_idx + 1} column '{col.get('label', col_name)}' is required")
-                            
-                    if col_val is not None:
-                        pattern = col.get("pattern")
-                        if pattern and isinstance(col_val, str):
-                            if not re.match(pattern, col_val):
-                                errors.append(f"Row {row_idx + 1} column '{col.get('label', col_name)}' format is invalid")
-                                
+                    where = f"Row {row_idx + 1} column "
+
+                    if col.get("required", False) and _is_blank(col_val):
+                        errors.append(
+                            f"Row {row_idx + 1} column '{col.get('label', col_name)}' is required"
+                        )
+                        continue
+
+                    if col_val is not None and not _is_blank(col_val):
+                        _validate_scalar(col, col_val, where, errors)
+        else:
+            # Scalar fields were previously accepted unchecked: type, date format
+            # and pattern constraints are enforced here too.
+            if not _is_blank(value):
+                _validate_scalar(field, value, "Field ", errors)
+
     if errors:
         raise ValueError("; ".join(errors))
 
@@ -125,31 +201,14 @@ def read_root():
 
 @app.get("/api/templates")
 def get_templates():
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, name, created_at FROM templates")
-    rows = cursor.fetchall()
-    conn.close()
-    return [{"id": r["id"], "name": r["name"], "created_at": r["created_at"]} for r in rows]
+    return database.list_templates()
 
 @app.get("/api/templates/{template_id}")
 def get_template(template_id: int):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id, name, fields_schema, layout_template, created_at FROM templates WHERE id = ?", (template_id,))
-    row = cursor.fetchone()
-    conn.close()
-    
-    if not row:
+    template = database.get_template(template_id)
+    if not template:
         raise HTTPException(status_code=404, detail="Template not found")
-        
-    return {
-        "id": row["id"],
-        "name": row["name"],
-        "fields_schema": json.loads(row["fields_schema"]),
-        "layout_template": json.loads(row["layout_template"]),
-        "created_at": row["created_at"]
-    }
+    return template
 
 class CreateTemplateRequest(BaseModel):
     name: str
@@ -158,148 +217,106 @@ class CreateTemplateRequest(BaseModel):
 
 @app.post("/api/templates")
 def create_template(req: CreateTemplateRequest):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
     try:
-        cursor.execute(
-            "INSERT INTO templates (name, fields_schema, layout_template) VALUES (?, ?, ?)",
-            (req.name, json.dumps(req.fields_schema), json.dumps(req.layout_template))
-        )
-        conn.commit()
-        new_id = cursor.lastrowid
-        conn.close()
-        return {"status": "success", "id": new_id, "message": "Template created successfully"}
+        new_id = database.create_template(req.name, req.fields_schema, req.layout_template)
     except sqlite3.IntegrityError:
-        conn.close()
         raise HTTPException(status_code=400, detail=f"Template with name '{req.name}' already exists.")
     except Exception as e:
-        conn.close()
-        print(traceback.print_exc())
+        logger.exception("Failed to create template %r", req.name)
         raise HTTPException(status_code=500, detail=str(e))
+    return {"status": "success", "id": new_id, "message": "Template created successfully"}
 
 @app.delete("/api/templates/{template_id}")
 def delete_template(template_id: int):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
     try:
-        cursor.execute("SELECT id FROM templates WHERE id = ?", (template_id,))
-        row = cursor.fetchone()
-        if not row:
-            conn.close()
-            raise HTTPException(status_code=404, detail="Template not found")
-            
-        cursor.execute("DELETE FROM templates WHERE id = ?", (template_id,))
-        conn.commit()
-        conn.close()
-        return {"status": "success", "message": "Template deleted successfully"}
+        deleted = database.delete_template(template_id)
     except Exception as e:
-        conn.close()
+        logger.exception("Failed to delete template %s", template_id)
         raise HTTPException(status_code=500, detail=str(e))
 
+    # Raised outside the try/except so a missing template stays a 404 instead of
+    # being swallowed and re-reported as a 500.
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Template not found")
+
+    return {"status": "success", "message": "Template deleted successfully"}
+
 @app.post("/api/templates/parse")
-def post_parse_template(file: UploadFile = File(...), name: str = Form(...)):
+async def post_parse_template(file: UploadFile = File(...), name: str = Form(...)):
+    temp_path = None
     try:
-        # Create a temp file to store uploaded PDF
+        # Stream the upload to a temp file instead of reading it all into memory
         temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
-        os.close(temp_fd)
-        
-        with open(temp_path, "wb") as f:
-            f.write(file.file.read())
-            
+        with os.fdopen(temp_fd, "wb") as f:
+            while True:
+                chunk = await file.read(UPLOAD_CHUNK_SIZE)
+                if not chunk:
+                    break
+                f.write(chunk)
+
         # Parse PDF to schema and layout using agent
-        result = parse_pdf_to_template(temp_path, name)
-        
-        # Cleanup temp file
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-            
-        return result
+        return await parse_pdf_to_template(temp_path, name)
     except Exception as e:
-        if 'temp_path' in locals() and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                pass
+        logger.exception("Failed to parse uploaded template %r", name)
         raise HTTPException(status_code=500, detail=f"Failed to parse template: {str(e)}")
+    finally:
+        if temp_path:
+            remove_temp_file(temp_path)
 
 @app.post("/api/templates/{template_id}/generate", response_class=FileResponse)
 def post_generate_dynamic_pdf_endpoint(template_id: int, data: dict, background_tasks: BackgroundTasks):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT name, fields_schema, layout_template FROM templates WHERE id = ?", (template_id,))
-    row = cursor.fetchone()
-    conn.close()
-    
-    if not row:
+    template = database.get_template(template_id)
+    if not template:
         raise HTTPException(status_code=404, detail="Template not found")
-        
+
+    temp_path = None
     try:
-        schema = json.loads(row["fields_schema"])
-        layout = json.loads(row["layout_template"])
-        
         # Validate input against schema
-        validate_dynamic_payload(schema, data)
-        
+        validate_dynamic_payload(template["fields_schema"], data)
+
         # Create a temporary file path for ReportLab output
         temp_fd, temp_path = tempfile.mkstemp(suffix=".pdf")
         os.close(temp_fd)
-        
+
         # Generate the PDF
-        generate_dynamic_pdf(layout, data, temp_path)
-        
+        generate_dynamic_pdf(template["layout_template"], data, temp_path)
+
         # Schedule the temporary file removal in background
         background_tasks.add_task(remove_temp_file, temp_path)
-        
-        safe_name = re_safe_filename(row["name"])
+
+        safe_name = re_safe_filename(template["name"])
         return FileResponse(
             path=temp_path,
             filename=f"{safe_name}_document.pdf",
             media_type="application/pdf"
         )
     except ValueError as val_err:
+        if temp_path:
+            remove_temp_file(temp_path)
         raise HTTPException(status_code=400, detail=str(val_err))
     except Exception as e:
-        if 'temp_path' in locals() and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except Exception:
-                pass
+        if temp_path:
+            remove_temp_file(temp_path)
+        logger.exception("Failed to generate PDF for template %s", template_id)
         raise HTTPException(status_code=500, detail=f"Failed to generate dynamic PDF: {str(e)}")
 
 # Legacy fallback endpoints for direct REST API integrations
+def _resolve_seeded_template_id(name: str) -> int:
+    template_id = database.get_template_id_by_name(name)
+    if template_id is None:
+        # Seed if not already run
+        database.init_db()
+        template_id = database.get_template_id_by_name(name)
+    if template_id is None:
+        raise HTTPException(status_code=404, detail=f"Default {name} template not found in database.")
+    return template_id
+
 @app.post("/api/generate/list-of-directors", response_class=FileResponse)
 def legacy_generate_directors(data: dict, background_tasks: BackgroundTasks):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM templates WHERE name = ?", ("List of Directors",))
-    row = cursor.fetchone()
-    conn.close()
-    if not row:
-         # Seed if not already run
-         database.init_db()
-         conn = database.get_db_connection()
-         cursor = conn.cursor()
-         cursor.execute("SELECT id FROM templates WHERE name = ?", ("List of Directors",))
-         row = cursor.fetchone()
-         conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Default List of Directors template not found in database.")
-    return post_generate_dynamic_pdf_endpoint(row["id"], data, background_tasks)
+    template_id = _resolve_seeded_template_id("List of Directors")
+    return post_generate_dynamic_pdf_endpoint(template_id, data, background_tasks)
 
 @app.post("/api/generate/form-48", response_class=FileResponse)
 def legacy_generate_form_48(data: dict, background_tasks: BackgroundTasks):
-    conn = database.get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT id FROM templates WHERE name = ?", ("Form 48 Agent Authorisation",))
-    row = cursor.fetchone()
-    conn.close()
-    if not row:
-         database.init_db()
-         conn = database.get_db_connection()
-         cursor = conn.cursor()
-         cursor.execute("SELECT id FROM templates WHERE name = ?", ("Form 48 Agent Authorisation",))
-         row = cursor.fetchone()
-         conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Default Form 48 template not found in database.")
-    return post_generate_dynamic_pdf_endpoint(row["id"], data, background_tasks)
+    template_id = _resolve_seeded_template_id("Form 48 Agent Authorisation")
+    return post_generate_dynamic_pdf_endpoint(template_id, data, background_tasks)
